@@ -1,0 +1,20 @@
+{
+    "name":  "wordvault",
+    "version":  "1.0.0",
+    "description":  "Dynamic Island word catcher with Gemini meanings and Claude Code MCP",
+    "scripts":  {
+                    "start":  "start.cmd",
+                    "service":  "node --no-warnings server/index.mjs",
+                    "mcp":  "node --no-warnings mcp/server.mjs"
+                },
+    "keywords":  [
+
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "type":  "commonjs",
+    "dependencies":  {
+                         "@modelcontextprotocol/sdk":  "^1.32.2",
+                         "zod":  "^4.6.7"
+                     }
+}
