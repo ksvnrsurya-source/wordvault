@@ -10,7 +10,15 @@ import crypto from 'node:crypto';
 import { searchImages, webImgFile } from './images.mjs';
 import { enrich, imageQuery, listModels, pickDefaultModel, ask, tts, wav, vision, voiceCommand, extractProblem, explainDoubt, findSentence } from './gemini.mjs';
 const TTS_DIR = path.join(db.DATA_DIR, 'tts');
-const CLAUDE = (() => { const p = path.join(process.env.USERPROFILE || '', '.local', 'bin', 'claude.exe'); return fs.existsSync(p) ? p : 'claude'; })();
+// Optional extras: Claude Code (calendar, digests) and DSA Forge (problem mode) only light up when they are installed.
+const CLAUDE = (() => {
+  const local = path.join(process.env.USERPROFILE || '', '.local', 'bin', 'claude.exe');
+  if (fs.existsSync(local)) return local;
+  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean))
+    for (const name of ['claude.exe', 'claude.cmd']) { const p = path.join(dir, name); if (fs.existsSync(p)) return p; }
+  return '';
+})();
+const HAS_CLAUDE = !!CLAUDE;
 const mediaIds = v => (Array.isArray(v) ? v : []).map(Number).filter(Boolean);
 
 // ---------- Google Calendar via Claude Code (uses the user's Google Calendar connector) ----------
@@ -20,7 +28,7 @@ function localIso(d) {
 }
 function calendarSync(id) {
   const n = db.getNote(id);
-  if (!n || !n.remind_at) return n;
+  if (!n || !n.remind_at || !HAS_CLAUDE) return n;
   db.setNoteCalendar(id, { status: 'pending', error: '' });
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const start = new Date(n.remind_at), end = new Date(start.getTime() + 15 * 60e3);
@@ -50,6 +58,25 @@ const PORT = Number(process.env.WORDVAULT_PORT || 47821);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VAULT_DIR = path.join(ROOT, 'vault');
 const LOG = path.join(db.DATA_DIR, 'server.log');
+const HAS_FORGE = fs.existsSync(path.join(ROOT, '..', 'dsa-forge', 'service.cmd'));
+const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; } catch { return '0.0.0'; } })();
+
+// ---------- updates (from the public GitHub repo) ----------
+const REPO = 'ksvnrsurya-source/wordvault';
+const INSTALL_URL = `https://raw.githubusercontent.com/${REPO}/main/install.ps1`;
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function checkUpdate() {
+  const r = await fetch(`https://raw.githubusercontent.com/${REPO}/main/package.json`, { signal: AbortSignal.timeout(10e3), headers: { 'cache-control': 'no-cache' } });
+  if (!r.ok) throw new Error(`Could not reach GitHub (${r.status})`);
+  const latest = (await r.json()).version;
+  return { current: VERSION, latest, available: newer(latest, VERSION) };
+}
+function runUpdate() {
+  // The installer stops this app, replaces the files (your words stay), and starts it again.
+  spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `$env:WORDVAULT_UPDATE='1'; irm ${INSTALL_URL} | iex`],
+    { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+  return { ok: true };
+}
 
 db.openDb();
 const log = (...a) => { try { fs.appendFileSync(LOG, `[${new Date().toISOString()}] ${a.join(' ')}\n`); } catch {} };
@@ -87,7 +114,8 @@ const readBody = req => new Promise((ok, bad) => {
   req.on('end', () => { try { const s = Buffer.concat(chunks).toString('utf8'); ok(s ? JSON.parse(s) : {}); } catch (e) { bad(e); } });
 });
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
-const publicSettings = s => ({ ...s, gemini_api_key: s.gemini_api_key ? '••••' + s.gemini_api_key.slice(-4) : '', has_key: !!s.gemini_api_key });
+const publicSettings = s => ({ ...s, gemini_api_key: s.gemini_api_key ? '••••' + s.gemini_api_key.slice(-4) : '', has_key: !!s.gemini_api_key,
+  has_claude: HAS_CLAUDE, has_forge: HAS_FORGE, version: VERSION });
 
 function ps(script) {
   return new Promise((ok, bad) => {
@@ -311,6 +339,8 @@ const routes = [
     if (upd.gemini_api_key) setTimeout(runQueue, 100);
     return publicSettings(s);
   }],
+  ['GET', /^\/api\/update$/, () => checkUpdate()],
+  ['POST', /^\/api\/update$/, () => runUpdate()],
   ['POST', /^\/api\/gemini\/test$/, async (q, b) => {
     const key = b.key && !/^•/.test(b.key) ? b.key : db.getSettings().gemini_api_key;
     const models = await listModels(key);

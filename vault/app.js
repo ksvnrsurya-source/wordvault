@@ -118,7 +118,7 @@ const TABS = [
 let pstats = {};
 function renderNav(active) {
   const badge = { words: stats.total, notes: stats.notes_open, review: stats.due, problems: pstats.due };
-  $('#nav').innerHTML = TABS.map(([id, label, icon]) => `
+  $('#nav').innerHTML = TABS.filter(([id]) => id !== 'digests' || settings.has_claude).map(([id, label, icon]) => `
     <a href="#${id}" class="${id === active ? 'active' : ''} ${id === 'notes' || id === 'problems' ? id : ''}" ${id === active ? 'aria-current="page"' : ''}>
       ${ico(icon)}<span class="lbl">${label}</span>${badge[id] ? `<span class="badge" aria-label="${badge[id]}">${badge[id]}</span>` : ''}
     </a>`).join('');
@@ -141,7 +141,38 @@ function viewProblemsMoved() {
     Ctrl+Alt+P still works: press it to start a problem and again to finish.</p>
     <p><a class="btn teal" href="http://127.0.0.1:47831/#history" target="_blank" rel="noopener">Open DSA Forge history ↗</a></p>`;
 }
-const views = { words: viewWords, notes: viewNotes, problems: viewProblemsMoved, review: viewReview, flashcards: viewFlashcards, digests: viewDigests, stats: viewStats, settings: viewSettings };
+// First run: three plain steps, shown until a Gemini key works.
+function viewWelcome() {
+  main.innerHTML = `<div class="settings"><div class="head"><h1>Welcome to WordVault</h1></div>
+    <p>Save any word you meet on your screen in one keypress. Three quick steps and you're ready.</p>
+    <section><h2>1 · Get your free Gemini key</h2>
+      <p class="hint">Gemini writes the meanings. The key is free and stays on this computer.</p>
+      <div class="row"><a class="btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Open Google AI Studio ↗</a></div>
+      <p class="hint">Sign in with Google, click <b>Create API key</b>, copy it, and paste it here:</p>
+      <div class="row"><input class="input" id="wkey" type="password" placeholder="Paste your key" style="flex:1">
+        <button class="btn primary" id="wsave">Save key</button></div>
+      <p id="wmsg" class="hint" role="status"></p>
+    </section>
+    <section><h2>2 · Save your first word</h2>
+      <p>Select any word on your screen (a web page, a PDF, an email) and press <b>Ctrl + Shift + Space</b>.
+      A small bar drops down from the top of the screen with the meaning. Press <b>Enter</b> to save it.</p>
+    </section>
+    <section><h2>3 · Optional: a word story on your phone every morning</h2>
+      <p class="hint">Set it up any time in <a href="#settings">Settings</a> → Morning Word Story.</p>
+    </section>
+    <div class="row"><a class="btn primary" href="#words" id="wdone">Go to my words</a></div></div>`;
+  $('#wsave').onclick = async () => {
+    const msg = $('#wmsg'), k = $('#wkey').value.trim();
+    if (!k) { msg.className = 'hint err'; msg.textContent = 'Paste your key first'; return; }
+    msg.className = 'hint'; msg.textContent = 'Checking your key…';
+    try {
+      await api('POST', '/api/gemini/test', { key: k });
+      settings = await api('POST', '/api/settings', { gemini_api_key: k });
+      msg.className = 'hint ok'; msg.textContent = 'Key works. You\'re all set — try step 2.';
+    } catch (e) { msg.className = 'hint err'; msg.textContent = 'That key did not work: ' + e.message; }
+  };
+}
+const views = { words: viewWords, notes: viewNotes, problems: viewProblemsMoved, review: viewReview, flashcards: viewFlashcards, digests: viewDigests, stats: viewStats, settings: viewSettings, welcome: viewWelcome };
 async function route() {
   const [tab, ...rest] = (location.hash.slice(1) || 'words').split('/');
   const arg = decodeURIComponent(rest.join('/'));
@@ -302,7 +333,7 @@ async function viewNotes() {
       <button class="btn amber" type="submit">Add</button>
     </form>
     <div id="npending" class="thumbs" style="max-width:760px"></div>
-    <p class="hint" style="margin:10px 0 0 4px">Mention a time and it becomes a reminder (“tomorrow”, “at 5pm”, “in 2 hours”). Paste an image to attach it.${settings.calendar_default === '1' ? ' Reminders also go to Google Calendar.' : ''}</p>
+    <p class="hint" style="margin:10px 0 0 4px">Mention a time and it becomes a reminder (“tomorrow”, “at 5pm”, “in 2 hours”). Paste an image to attach it.${settings.has_claude && settings.calendar_default === '1' ? ' Reminders also go to Google Calendar.' : ''}</p>
     <div id="nlist"></div>`;
   const input = $('#nt'), when = $('#nwhen');
   let pending = [];
@@ -334,7 +365,7 @@ async function viewNotes() {
   await loadNotes();
 }
 function calBadge(n) {
-  if (n.done || !n.remind_at) return '';
+  if (n.done || !n.remind_at || !settings.has_claude) return '';
   if (n.calendar_status === 'added') return `<span class="cal ok" title="On your Google Calendar">${ico('calendar', 'sm')}In Calendar</span>`;
   if (n.calendar_status === 'pending') return `<span class="cal" title="Claude Code is adding this to Google Calendar">${ico('calendar', 'sm')}Adding…</span>`;
   if (n.calendar_status === 'failed') return `<button class="cal bad" data-cal title="${esc(n.calendar_error || 'Failed')}">${ico('calendar', 'sm')}Retry</button>`;
@@ -867,20 +898,20 @@ async function viewSettings() {
       <div class="field"><label for="vhk">Voice capture shortcut</label><input id="vhk" class="input" data-s="voice_hotkey" value="${esc(s.voice_hotkey)}"></div>
       <label class="switch"><input type="checkbox" data-sw="grab_selection" ${s.grab_selection !== '0' ? 'checked' : ''}> Grab selected text without copying</label>
       <p class="hint" style="margin:-4px 0 8px 52px">Never used in terminals or code editors, where Ctrl+C would stop a running program.</p>
-      <label class="switch"><input type="checkbox" data-sw="calendar_default" ${s.calendar_default === '1' ? 'checked' : ''}> Add reminders to Google Calendar</label>
-      <div class="field"><label for="phk">Log a problem shortcut</label><input id="phk" class="input" data-s="problem_hotkey" value="${esc(s.problem_hotkey || 'Ctrl+Alt+P')}"></div>
+      ${s.has_claude ? `<label class="switch"><input type="checkbox" data-sw="calendar_default" ${s.calendar_default === '1' ? 'checked' : ''}> Add reminders to Google Calendar</label>` : ''}
+      ${s.has_forge ? `<div class="field"><label for="phk">Log a problem shortcut</label><input id="phk" class="input" data-s="problem_hotkey" value="${esc(s.problem_hotkey || 'Ctrl+Alt+P')}"></div>` : ''}
       <div class="field"><label for="nhk">Quick note shortcut</label><input id="nhk" class="input" data-s="note_hotkey" value="${esc(s.note_hotkey)}">
         <p class="hint">Examples: Ctrl+Shift+Space, Ctrl+Alt+N, Win+Shift+D. Restart the island to apply (tray icon → Quit, then start.cmd).</p></div>
       <div class="field"><label for="im">Resting island</label><select id="im" data-s="island_mode"><option value="always">Always visible</option><option value="autohide">Hidden until a shortcut</option></select></div>
       <div class="field"><label for="th">Vault theme</label><select id="th" data-s="theme"><option value="system">Match Windows</option><option value="dark">Dark</option><option value="light">Light</option></select></div>
       <label class="switch"><input type="checkbox" id="startup" ${s.launch_at_startup === '1' ? 'checked' : ''}> Start WordVault with Windows</label>
     </section>
-    <section><h2>${ico('mail', 'sm')}Claude Code digests</h2>
+    ${s.has_claude ? `<section><h2>${ico('mail', 'sm')}Claude Code digests</h2>
       <div class="field"><label for="em">Email to</label><input id="em" class="input" data-s="digest_email" type="email" value="${esc(s.digest_email)}"></div>
       <div class="field"><label for="times">Times (24h, comma separated)</label><input class="input" id="times" value="${esc(s.digest_times)}"></div>
       <div class="row"><button class="btn primary" id="sched">${ico('clock', 'sm')}Apply schedule</button><span id="schedmsg" class="hint" role="status"></span></div>
       <p class="hint">Windows Task Scheduler runs Claude Code with the WordVault tools and your Gmail connector. Missed runs happen when the PC wakes.</p>
-    </section>
+    </section>` : ''}
     <section><h2>${ico('bell', 'sm')}Morning Word Story (phone)</h2>
       <p class="hint">Every morning your phone gets a short story that uses 10 of your words, with their meanings. Install the free <b>ntfy</b> app (Play Store / App Store), tap <b>+</b>, and subscribe to the topic below. The story is queued the evening before, so it arrives even when this PC is off.</p>
       <div class="field"><label for="ntopic">ntfy topic (keep it secret: anyone with the name can read it)</label>
@@ -895,6 +926,10 @@ async function viewSettings() {
         <a class="btn" href="/api/export/md">Markdown</a><a class="btn" href="/api/export/json">JSON backup</a>
         <label class="btn">${ico('upload', 'sm')}Import<input type="file" id="imp" accept=".json" hidden></label>
       </div>
+    </section>
+    <section><h2>${ico('sparkle', 'sm')}Updates</h2>
+      <p class="hint">You have WordVault ${esc(s.version || '')}. Updating keeps all your words and settings.</p>
+      <div class="row"><button class="btn" id="upchk">Check for updates</button><span id="upmsg" class="hint" role="status"></span></div>
     </section></div>`;
   $$('select[data-s]', main).forEach(el => { el.value = s[el.dataset.s] || el.value; });
   const save = async obj => { settings = await api('POST', '/api/settings', obj); applyTheme(settings.theme); toast('Saved'); };
@@ -915,11 +950,26 @@ async function viewSettings() {
         r.models.map(m => `<option ${m === cur ? 'selected' : ''}>${esc(m)}</option>`).join('');
     } catch (e) { msg.className = 'hint err'; msg.textContent = e.message; }
   };
-  $('#sched').onclick = async () => {
+  $('#upchk').onclick = async e => {
+    const btn = e.currentTarget, msg = $('#upmsg');
+    if (btn.dataset.go) {
+      btn.disabled = true; msg.className = 'hint'; msg.textContent = 'Updating… WordVault will close and open again in about a minute.';
+      try { await api('POST', '/api/update'); } catch (err) { msg.className = 'hint err'; msg.textContent = err.message; btn.disabled = false; }
+      return;
+    }
+    msg.className = 'hint'; msg.textContent = 'Checking…';
+    try {
+      const r = await api('GET', '/api/update');
+      if (!r.available) { msg.className = 'hint ok'; msg.textContent = `You're up to date (${r.current})`; return; }
+      msg.className = 'hint ok'; msg.textContent = `Version ${r.latest} is ready`;
+      btn.dataset.go = '1'; btn.className = 'btn primary'; btn.textContent = `Update to ${r.latest}`;
+    } catch (err) { msg.className = 'hint err'; msg.textContent = err.message; }
+  };
+  $('#sched')?.addEventListener('click', async () => {
     const msg = $('#schedmsg'); msg.className = 'hint'; msg.textContent = 'Scheduling…';
     try { const r = await api('POST', '/api/schedule', { times: $('#times').value }); msg.className = 'hint ok'; msg.textContent = r.applied.length ? `Daily at ${r.applied.join(', ')}` : 'Schedule cleared'; }
     catch (e) { msg.className = 'hint err'; msg.textContent = e.message; }
-  };
+  });
   $('#ngen').onclick = async () => {
     const hex = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
     $('#ntopic').value = `wordvault-${hex}`;
@@ -952,6 +1002,7 @@ async function viewSettings() {
 // ---------------------------------------------------------------- boot
 (async () => {
   try { settings = await api('GET', '/api/settings'); applyTheme(settings.theme); } catch {}
+  if (settings.version && !settings.has_key && !location.hash) history.replaceState(null, '', '#welcome');
   await refreshStats();
   route();
   setInterval(() => {

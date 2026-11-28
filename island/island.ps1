@@ -196,7 +196,9 @@ namespace WV {
 # ---------------------------------------------------------------- service
 function Start-Service-IfNeeded {
   if ([WV.Http]::Alive("$Api/api/health")) { return $true }
-  $node = (Get-Command node -ErrorAction SilentlyContinue).Source
+  # Installed copies bring their own Node.js next to the app folder (..\node\node.exe); dev copies use the one on PATH.
+  $node = Join-Path (Split-Path $Root -Parent) 'node\node.exe'
+  if (-not (Test-Path $node)) { $node = (Get-Command node -ErrorAction SilentlyContinue).Source }
   if (-not $node) { Log 'node not found'; return $false }
   Start-Process -FilePath $node -ArgumentList '--no-warnings', "`"$Root\server\index.mjs`"" -WindowStyle Hidden -WorkingDirectory $Root
   for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 250; if ([WV.Http]::Alive("$Api/api/health")) { return $true } }
@@ -215,6 +217,9 @@ function Invoke-Api([string]$Method, [string]$Path, $Body, [scriptblock]$OnDone,
 # DSA Forge (problem/attempt tracker) lives in its own service; Ctrl+Alt+P talks to it.
 $ForgeApi = 'http://127.0.0.1:47831'
 $ForgeDir = Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'dsa-forge'
+# Optional extras: problem mode needs DSA Forge next to WordVault; Google Calendar needs Claude Code.
+$HasForge  = Test-Path (Join-Path $ForgeDir 'service.cmd')
+$HasClaude = [bool](Get-Command claude -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:USERPROFILE '.local\bin\claude.exe'))
 function Invoke-Forge([string]$Method, [string]$Path, $Body, [scriptblock]$OnDone, $State) {
   $json = $null
   if ($null -ne $Body) { $json = ConvertTo-Json $Body -Depth 6 -Compress }
@@ -728,7 +733,8 @@ function Pill-Width {
 }
 function Show-Rest {
   $script:state = 'rest'
-  $Pill.Visibility = 'Visible'; $PillNote.Visibility = 'Visible'; $PillMic.Visibility = 'Visible'; $PillProb.Visibility = 'Visible'
+  $Pill.Visibility = 'Visible'; $PillNote.Visibility = 'Visible'; $PillMic.Visibility = 'Visible'
+  if ($HasForge) { $PillProb.Visibility = 'Visible' } else { $PillProb.Visibility = 'Collapsed' }
   $PillText.Text = Pill-Text
   if ($script:paused) { $PillDot.Fill = $C.TextSec }
   elseif ($script:forgeActive) { $PillDot.Fill = $C.Teal }
@@ -1472,7 +1478,7 @@ $forgePoll.add_Tick({
   }
   if ($script:forgeActive -and $script:state -eq 'rest' -and -not $script:paused) { $PillText.Text = Pill-Text }
 })
-$forgePoll.Start()
+if ($HasForge) { $forgePoll.Start() } else { $SegProb.Visibility = 'Collapsed' }
 
 function Open-Forge([string]$hash = '') {
   $null = Start-Forge-IfNeeded
@@ -1487,7 +1493,7 @@ $script:calendarDefault = '1'
 $script:grabEnabled = $true
 function Paint-Cal {
   $hasTime = ($script:remind -ne 'none') -and -not ($script:remind -eq 'auto' -and -not $script:remindAuto)
-  if (-not $hasTime) { $ChipCal.Visibility = 'Collapsed'; return }
+  if (-not $hasTime -or -not $HasClaude) { $ChipCal.Visibility = 'Collapsed'; return }
   $ChipCal.Visibility = 'Visible'
   if ($script:calOn) {
     $ChipCal.BorderBrush = $C.Amber; $ChipCal.Foreground = $C.Amber; $ChipCal.Background = $C.ChipOnBg
@@ -1716,7 +1722,7 @@ function Expand-Island([string]$Mode = 'word') {
   $NoteBox.Text = ''; $ChipAutoText.Text = ''; $script:remind = 'auto'; $script:remindAuto = $null; Paint-Chips
   Drop-ProbMedia
   Clear-Images
-  $script:calOn = ($script:calendarDefault -eq '1'); Paint-Cal
+  $script:calOn = ($script:calendarDefault -eq '1' -and $HasClaude); Paint-Cal
   $grabbing = $false
   $TermBox.Text = ''
   $script:probId = $null; $script:probSuggest = $null; $script:probResult = 'solved'; $script:probRating = 'okay'; $script:probExtra = @{}
@@ -2062,7 +2068,8 @@ $win.add_PreviewKeyDown({
   if ($e.Key -eq 'Escape') { $e.Handled = $true; Collapse-Island -RestoreFocus }
   elseif ($e.Key -eq 'Tab' -and $ctrl) {
     $e.Handled = $true
-    $next = @{ word = $SegNote; note = $SegProb; problem = $SegWord }[$script:cardMode]
+    $afterNote = $SegWord; if ($HasForge) { $afterNote = $SegProb }
+    $next = @{ word = $SegNote; note = $afterNote; problem = $SegWord }[$script:cardMode]
     $next.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
   }
   elseif ($e.Key -eq 'Return') {
@@ -2103,7 +2110,8 @@ $hook.OnHotkey = [Action[int]]{
 }
 function Register-Hotkeys {
   $bad = @()
-  foreach ($pair in @(@(1, $script:hotkeyText), @(2, $script:noteHotkey), @(3, $script:voiceHotkey), @(4, $script:probHotkey))) {
+  $probKey = ''; if ($HasForge) { $probKey = $script:probHotkey }
+  foreach ($pair in @(@(1, $script:hotkeyText), @(2, $script:noteHotkey), @(3, $script:voiceHotkey), @(4, $probKey))) {
     [void][WV.Native]::UnregisterHotKey($script:hwnd, $pair[0])
     if (-not $pair[1]) { continue }
     $mv = Parse-Hotkey $pair[1]
@@ -2134,6 +2142,7 @@ $miCapture = $menu.Items.Add('Capture word'); $miCapture.add_Click({ Expand-Isla
 $miNote    = $menu.Items.Add('Quick note');   $miNote.add_Click({ Expand-Island 'note' })
 $miProb    = $menu.Items.Add('Log a solved problem'); $miProb.add_Click({ Expand-Island 'problem' })
 $miProbs   = $menu.Items.Add('Problems to revisit'); $miProbs.add_Click({ Open-Vault '#problems' })
+if (-not $HasForge) { $miProb.Visible = $false; $miProbs.Visible = $false }
 $miVault   = $menu.Items.Add('Open Vault');   $miVault.add_Click({ Open-Vault })
 $miReview  = $menu.Items.Add('Review due words'); $miReview.add_Click({ Open-Vault '#review' })
 [void]$menu.Items.Add('-')

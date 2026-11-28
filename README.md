@@ -1,13 +1,28 @@
 # WordVault
 
-Catch unknown words while you read. Copy the sentence, press **Ctrl+Shift+Space**, click the word, press **Enter**.
-A Dynamic Island–style bar at the top of the screen saves the word, the exact sentence, and the window it came from, then fills in the meaning with Gemini.
-Claude Code can read and write the vault through MCP, and it emails you AM/PM digests.
+Save any word you meet on your screen in one keypress, and remember it.
+Select a word, press **Ctrl+Shift+Space**, and a small bar drops down from the top of the screen with the meaning *for that sentence*. Press **Enter** to save it. Every morning your phone can get a short story built from your saved words.
 
-## Run
-- First time: `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`
-- After that: double-click `start.cmd`, or turn on "Launch when Windows starts" in Settings.
-- Get a free Gemini key at https://aistudio.google.com/apikey, then open the Vault (click the island) → Settings → paste it → **Test key**.
+## Install (Windows 10 / 11)
+1. Press the **Windows key**, type **PowerShell**, and open it.
+2. Paste this line and press **Enter**:
+   ```powershell
+   irm https://raw.githubusercontent.com/ksvnrsurya-source/wordvault/main/install.ps1 | iex
+   ```
+3. Wait about a minute. A welcome page opens. Paste your free Gemini key there ([get one here](https://aistudio.google.com/apikey)).
+4. Done. Select any word on your screen and press **Ctrl+Shift+Space**.
+
+No admin rights needed. WordVault starts with Windows, and you can open it from the Start menu.
+- **Update:** Vault → Settings → **Check for updates**. Your words are kept.
+- **Uninstall:** Start menu → **Uninstall WordVault** (or Settings → Apps). It asks before deleting your words.
+- **Your data** stays on your computer in `%APPDATA%\WordVault`. Only the word and its sentence are sent to Google Gemini to get the meaning.
+
+Why a command and not a setup.exe? Windows blocks setup files from unknown makers (Smart App Control). WordVault only uses programs Windows already trusts: PowerShell, the official Node.js, and Edge.
+
+## For developers
+- First time: `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` (uses the Node.js on your PATH, needs Node 22.13+).
+- After that: double-click `start.cmd`, or turn on "Start WordVault with Windows" in Settings.
+- Problem mode (Ctrl+Alt+P) only appears when DSA Forge sits next to this folder. Google Calendar and email digests only appear when Claude Code is installed.
 
 ## Using the island
 | Key / action | What it does |
